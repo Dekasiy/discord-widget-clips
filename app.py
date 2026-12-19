@@ -38,11 +38,14 @@ class App:
         self.row(1,'Game',self.combo,'Type to search 25,000 games',20)
         self.row(3,'Title',ttk.Entry(root,textvariable=self.title,font=self.f),'Leave empty for no title',12)
         self.row(5,'Start at',ttk.Entry(root,textvariable=self.start,font=self.f,width=8),'Clips can be up to 2 minutes long',12,'w')
-        self.go=ttk.Button(root,text='Make clip',style='Go.TButton',command=self.make,state='disabled'); self.go.grid(row=7,column=0,columnspan=2,sticky='ew',pady=(px(20),px(12)))
-        b=tk.Frame(root,bg=BG); b.grid(row=8,column=0,columnspan=2,sticky='ew')
-        ttk.Button(b,text='Open clips folder',style='Quiet.TButton',command=self.open_folder).pack(side='left')
+        d=tk.Frame(root,bg=BG); self.path=tk.Label(d,bg=BG,fg=TEXT,font=self.f,anchor='w',width=30); self.path.pack(side='left',fill='x',expand=True)
+        self.change=ttk.Button(d,text='Change',style='Quiet.TButton',command=self.change_folder); self.change.pack(side='right')
+        self.row(7,'Save to',d,'Must match Discord Settings > Clips',12)
+        self.go=ttk.Button(root,text='Make clip',style='Go.TButton',command=self.make,state='disabled'); self.go.grid(row=9,column=0,columnspan=2,sticky='ew',pady=(px(20),px(12)))
+        b=tk.Frame(root,bg=BG); b.grid(row=10,column=0,columnspan=2,sticky='ew')
+        self.open=ttk.Button(b,text='Open clips folder',style='Quiet.TButton',command=self.open_folder); self.open.pack(side='left')
         self.undo=ttk.Button(b,text='Undo tag changes',style='Quiet.TButton',command=self.restore); self.undo.pack(side='right')
-        root.columnconfigure(1,weight=1); self.say()
+        root.columnconfigure(1,weight=1); self.say(); core.find_clips(); self.show_folder()
         if hasattr(root,'drop_target_register'):
             root.drop_target_register('DND_Files')
             root.dnd_bind('<<DropEnter>>',lambda e:self.hover(True)); root.dnd_bind('<<DropLeave>>',lambda e:self.hover(False)); root.dnd_bind('<<Drop>>',lambda e:self.take(root.tk.splitlist(e.data)))
@@ -95,21 +98,33 @@ class App:
         if self.busy: return
         self.files=[os.path.normpath(f) for f in files if os.path.isfile(f)]
         if not self.files: self.go.state(['disabled']); return self.say('That is not a file','Drop a video or GIF, not a folder.',BAD)
+        self.ready(); self.go.state(['!disabled']); self.go.focus_set()
+    def ready(self):
+        if not self.files: return self.say()
         n=os.path.basename(self.files[0]); n=n if len(n)<46 else n[:30]+'...'+n[-12:]
-        self.say(n if len(self.files)==1 else f'{len(self.files)} files','Press Make clip, or drop another file to replace it'); self.go.state(['!disabled']); self.go.focus_set()
+        self.say(n if len(self.files)==1 else f'{len(self.files)} files','Press Make clip, or drop another file to replace it')
 
     def folder(self):
-        if core.find_clips(): return True
+        ok=core.find_clips(); self.show_folder()
+        if ok: return True
         self.say('Choose your Discord clips folder','Discord shows it in Settings > Clips.'); self.root.update_idletasks()
-        d=filedialog.askdirectory(parent=self.root,title='Your Discord clips folder (Discord: Settings > Clips)')
-        if d: core.use_clips(d,True); return True
+        if self.change_folder(): return True
         self.say('No clips folder chosen','Discord shows it in Settings > Clips. Press Make clip to try again.',BAD); return False
+    def show_folder(self):
+        p=core.CLIPS if os.path.isdir(core.CLIPS) else ''
+        self.path.configure(text=p if len(p)<34 else '...'+p[-30:],fg=TEXT) if p else self.path.configure(text='Not found, press Change',fg=BAD)
+    def change_folder(self):
+        d=filedialog.askdirectory(parent=self.root,title='Your Discord clips folder (Discord: Settings > Clips)',initialdir=core.CLIPS or core.videos_dir(),mustexist=True)
+        if not d: return False
+        try: core.use_clips(d,True)
+        except OSError: self.say('Could not save this choice','The settings file is not writable.',BAD); return False
+        self.show_folder(); self.ready(); return True
     def open_folder(self):
         if self.folder(): os.startfile(core.CLIPS)
 
     def lock(self,on):
         self.busy=on; self.zone.configure(cursor='' if on else 'hand2')
-        for w in (self.go,self.undo): w.state(['disabled' if on else '!disabled'])
+        for w in (self.go,self.undo,self.change,self.open): w.state(['disabled' if on else '!disabled'])
         if not on and not self.files: self.go.state(['disabled'])
     def make(self):
         if self.busy or not self.files: return
@@ -127,8 +142,8 @@ class App:
         self.root.destroy()
     def restore(self):
         if self.busy or not self.folder(): return
-        try: n=core.restore()
-        except OSError: return self.say('Could not restore the tags','Quit Discord completely and try again.',BAD)
+        n,failed=core.restore()
+        if failed: return self.say('Some tags were not restored',f'{n} restored, {failed} failed. Quit Discord completely and try again.',BAD)
         self.say('Original tags restored' if n else 'Nothing to undo',f'{n} clip{"s"*(n!=1)} changed back. Restart Discord to see it.' if n else 'No clips recorded by Discord were changed.')
     def poll(self):
         try:
@@ -144,12 +159,14 @@ class App:
 
 def why(label,e):
     if isinstance(e,subprocess.CalledProcessError): return f'{label}: this file could not be read as a video'
+    if isinstance(e,OSError) and e.errno==28: return f'{label}: the disk is full'
     if isinstance(e,PermissionError): return f'{label}: the file is in use, quit Discord and try again'
     return f'{label}: {e}'
 
 def work(files,game,title,start,put):
     ok,bad=0,[]
-    for i,f in enumerate(files):
+    for f in files:
+        if core.STOP: break
         n=os.path.basename(f); label=n if len(n)<46 else n[:30]+'...'+n[-12:]
         try:
             put(('progress',label,0)); core.find_ffmpeg(); m=core.find_meta(f)

@@ -3,9 +3,14 @@ import math,sys,os,re,json,struct,subprocess,uuid,time,base64,tempfile,argparse,
 HERE=os.path.dirname(os.path.abspath(__file__)); APP=os.path.join(os.environ.get('APPDATA',HERE),'DiscordWidgetClips') if getattr(sys,'frozen',False) else HERE
 SET=os.path.join(APP,'settings.json'); FFMPEG='ffmpeg'
 CLIPS=BACK=''
-PROC=None; STOP=False; LOCAL=['-protocol_whitelist','file']  # LOCAL: input files may not make ffmpeg open network addresses
+QUIET=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)
+THREADS=str(max(1,(os.cpu_count() or 2)//2))  # leave half of the processor to games and other programs
+PROC=None; STOP=False
+# Only real video and image files: playlists could make ffmpeg open a web address or a network share
+LOCAL=['-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,gif,apng,png_pipe,webp_anim,webp_pipe,flv,mpegts,mpeg,mpegvideo,m4v,h264,hevc,av1,obu,ivf,asf,ogg,mxf,dv,wtv,rm,nut,swf,yuv4mpegpipe']
 UID=bytes.fromhex('a1c8529933464db888f083f57a75a5ef')
 CFG=json.load(open(os.path.join(HERE,'games.json'),encoding='utf8')); GAMES=CFG['games']; FAV=CFG['favorites']
+FIELDS=('applicationId','applicationName','name'); MAX_TAG=8<<20
 DEFAULT='Exit'  # this game has no icon or cover on Discord
 
 def videos_dir():
@@ -15,20 +20,47 @@ def videos_dir():
         return os.path.expandvars(winreg.QueryValueEx(k,'My Video')[0])
     except OSError: return os.path.join(os.path.expanduser('~'),'Videos')
 
+def write_file(path,data):
+    # writes a whole file or nothing
+    t=f'{path}.{uuid.uuid4().hex[:8]}.part'
+    try:
+        with open(t,'wb') as h: h.write(data); h.flush(); os.fsync(h.fileno())
+        os.replace(t,path)
+    finally:
+        if os.path.exists(t): os.remove(t)
+
+def put_clip(src,dst,change=None):
+    # copies a finished clip into the clips folder under a temporary name, so Discord never sees half a file
+    t=f'{dst}.{uuid.uuid4().hex[:8]}.part'
+    try:
+        with open(src,'rb') as a,open(t,'wb') as b:
+            while d:=a.read(1<<22):
+                if STOP: raise RuntimeError('stopped')
+                b.write(d)
+            if change: b.seek(change[0]); b.write(change[1]); b.truncate()
+        if STOP: raise RuntimeError('stopped')
+        os.replace(t,dst)
+    finally:
+        if os.path.exists(t): os.remove(t)
+
 def use_clips(path,save=False):
     global CLIPS,BACK
     CLIPS=os.path.abspath(path); BACK=CLIPS+' - tag backup'
     if save:
-        os.makedirs(APP,exist_ok=True); json.dump({'clips':CLIPS},open(SET,'w',encoding='utf8'),ensure_ascii=False)
+        os.makedirs(APP,exist_ok=True); write_file(SET,json.dumps({'clips':CLIPS},ensure_ascii=False).encode('utf8'))
 
 def find_clips():
-    # clips folder: from settings.json, then the Videos folder
+    global CLIPS,BACK
+    # clips folder: the one chosen by the user, otherwise the Discord default in Videos
     c=''
-    try: c=json.load(open(SET,encoding='utf8')).get('clips','')
+    try:
+        with open(SET,encoding='utf8') as h: j=json.load(h)
+        c=j.get('clips') if isinstance(j,dict) else ''
     except (OSError,ValueError): pass
-    if not os.path.isdir(c): c=os.path.join(videos_dir(),'Discord Clips')
+    if not isinstance(c,str): c=''
+    c=c or os.path.join(videos_dir(),'Discord Clips')  # a chosen folder that is gone is an error, never a silent switch to the default
     if os.path.isdir(c): use_clips(c); return True
-    return False
+    CLIPS=BACK=''; return False
 
 def setup():
     while not find_clips():
@@ -47,8 +79,10 @@ def ff(args,total=0,progress=None):
     # runs ffmpeg without a console window, returns stdout
     global PROC
     if STOP: raise RuntimeError('stopped')
-    cmd=[FFMPEG,'-v','error','-nostdin','-y']+(['-progress','pipe:1'] if progress else [])+args
-    p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    cmd=[FFMPEG,'-v','error','-nostdin','-y','-filter_threads',THREADS,'-filter_complex_threads',THREADS]+(['-progress','pipe:1'] if progress else [])
+    for a in args[:-1]: cmd+=['-threads',THREADS,a] if a=='-i' else [a]
+    cmd+=['-threads',THREADS,args[-1]]
+    p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=QUIET)
     PROC=p
     if STOP: p.kill()
     if progress:
@@ -69,53 +103,109 @@ def stop():
 
 def probe(f):
     # duration in seconds (0 if unknown) and stream kinds
-    t=subprocess.run([FFMPEG,'-hide_banner','-nostdin',*LOCAL,'-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stderr.decode('utf8','replace')
+    t=subprocess.run([FFMPEG,'-hide_banner','-nostdin',*LOCAL,'-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=QUIET).stderr.decode('utf8','replace')
     d=re.search(r'^  Duration: (\d+):(\d+):([\d.]+)',t,re.M)
     return (int(d[1])*3600+int(d[2])*60+float(d[3]) if d else 0),[k.lower() for k in re.findall(r'^  Stream #0:\d+.*?: (Video|Audio): (?!.*\(attached pic\))',t,re.M)]
 
 def my_id():
     # your Discord user ID is in nearly every clip you recorded, so take the most common one
     c=collections.Counter()
-    for f in sorted(glob.glob(os.path.join(CLIPS,'*.mp4')),key=os.path.getmtime)[-60:]:
+    for f in sorted(glob.glob(os.path.join(glob.escape(CLIPS),'*.mp4')),key=os.path.getmtime)[-60:]:
         try: m=find_meta(f)
         except (OSError,ValueError): m=None
-        if m: c.update(set(m[2].get('users',[])))
-    return [c.most_common(1)[0][0]] if c else []
+        u=m[2].get('users') if m else None
+        if isinstance(u,list): c.update({x for x in u if isinstance(x,str) and re.fullmatch('[0-9]{17,20}',x)})
+    top=c.most_common(2)
+    return [top[0][0]] if len(top)==1 or (top and top[0][1]>top[1][1]) else []  # a tie could be somebody else's ID
 
 def restore():
-    if not os.path.isdir(BACK): print('Nothing to restore.'); return 0
-    done=0
-    for t in glob.glob(os.path.join(glob.escape(BACK),'*.tail')):
-        n,off=os.path.basename(t)[:-5].rsplit('@',1); f=next(iter(glob.glob(os.path.join(glob.escape(CLIPS),'**',glob.escape(n)),recursive=True)),None)
-        if not f: print('file not found:',n); continue
-        m=find_meta(f)
-        if not m or m[0]!=int(off): print('file has changed, skipping:',n); continue
-        st=os.stat(f)
-        with open(t,'rb') as h: raw=h.read()
-        old=json.loads(raw[24:].decode('utf8')); cur=m[2]
-        for k in ('applicationId','applicationName','name'):  # undo only what retag changed, keep later edits made in Discord
+    # returns how many clips got their old tag back and how many failed
+    done=set(); failed=0
+    tails=[os.path.join(d,n) for d,_,names in os.walk(BACK) for n in names if n.endswith('.tail')]
+    when=lambda t: max(os.path.getmtime(x) for x in (t,t[:-5]+'.set') if os.path.exists(x))
+    for t in sorted(tails,key=when,reverse=True):  # newest first: a moved clip can have two backups
+        try: r=undo_one(t)
+        except (OSError,ValueError) as e: r=False; print('could not restore:',os.path.basename(t),e)
+        if r: done.add(os.path.normcase(r))
+        elif r is False: failed+=1
+    done=len(done)
+    if not done and not failed: print('Nothing to restore.')
+    return done,failed
+
+def undo_one(t):
+    # path of the restored clip, None: no matching clip, False: could not restore
+    n,_,off=os.path.basename(t)[:-5].rpartition('@'); off=int(off)
+    with open(t,'rb') as h: raw=h.read()
+    old=parse(raw)
+    if old is None: os.replace(t,t[:-5]+'.bad'); print('damaged backup, skipping:',n); return False
+    rel=os.path.relpath(os.path.dirname(t),BACK); same=os.path.normpath(os.path.join(CLIPS,rel,n))
+    found=[same]+[p for p in (os.path.join(d,n) for d,_,x in os.walk(CLIPS) if n in x) if os.path.normcase(p)!=os.path.normcase(same)]
+    f=next((p for p in found if os.path.isfile(p) and tag_at(p,off)),None)
+    if not f: print('no matching clip, skipping:',n); return None
+    m=find_meta(f)
+    if m:
+        cur=dict(m[2]); wrote={}
+        try:
+            with open(t[:-5]+'.set',encoding='utf8') as h: wrote=json.load(h)
+        except (OSError,ValueError): pass
+        if not isinstance(wrote,dict) or not all(isinstance(v,list) for v in wrote.values()): wrote={}
+        for k in FIELDS:  # undo only what retag wrote, keep later edits made in Discord
+            if wrote and k in cur and cur[k] not in wrote.get(k,[]): continue
             if k in old: cur[k]=old[k]
             else: cur.pop(k,None)
-        with open(f,'r+b') as h: h.seek(m[0]); h.write(raw if cur==old else box(cur)); h.truncate()
-        os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns)); done+=1; print('restored:',n)
-        if find_meta(f)[2]==cur: os.remove(t)
-    return done
+        new=raw if cur==old else box(cur)
+    else: new=raw  # the write was cut off, so put the whole old tag back
+    write_tag(f,off,new)
+    for x in (t,t[:-5]+'.set'):
+        if os.path.exists(x): os.remove(x)
+    print('restored:',n); return f
+
+def write_tag(f,off,data):
+    st=os.stat(f)
+    with open(f,'r+b') as h: h.seek(off); h.write(data); h.truncate(); h.flush(); os.fsync(h.fileno())
+    os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns))
 
 def title_of(t): return '\u3164' if t=='-' else t  # a minus means an invisible character
+
+def boxes(h,n):
+    # start, size and type of every top-level mp4 box
+    p=0
+    while p+8<=n:
+        h.seek(p); z,t=struct.unpack('>I4s',h.read(8))
+        if z==1:
+            b=h.read(8)
+            if len(b)<8: return
+            z=struct.unpack('>Q',b)[0]
+        yield p,z,t
+        if z<8: return
+        p+=z
+
+def parse(b):
+    # the metadata inside a whole tag, None if it is damaged
+    if len(b)<24 or struct.unpack('>I',b[:4])[0]!=len(b) or b[4:24]!=b'uuid'+UID: return None
+    try: o=json.loads(b[24:].decode('utf8'))
+    except (ValueError,RecursionError): return None
+    return o if isinstance(o,dict) else None
 
 def find_meta(f):
     n=os.path.getsize(f)
     with open(f,'rb') as h:
-        p=0
-        while p+8<=n:
-            h.seek(p); z,t=struct.unpack('>I4s',h.read(8))
-            if z==1: z=struct.unpack('>Q',h.read(8))[0]
-            if z<8: return None
-            if t==b'uuid' and p+z==n:
-                h.seek(p); b=h.read()
-                return (p,b,json.loads(b[24:].decode('utf8'))) if b[8:24]==UID else None
-            p+=z
+        for p,z,t in boxes(h,n):
+            if t==b'uuid' and p+z==n and z<=MAX_TAG:
+                h.seek(p); b=h.read(); o=parse(b); return (p,b,o) if o is not None else None
     return None
+
+def tag_at(f,off):
+    # is there a tag at this place, even one that was cut off while being written
+    n=os.path.getsize(f)
+    if n<off or not off: return False
+    with open(f,'rb') as h:
+        end=0
+        for p,z,t in boxes(h,n):
+            if p>=off: break
+            end=p+z
+        if end!=off: return False
+        h.seek(off); b=h.read(24); return b[4:]==(b'uuid'+UID)[:max(0,len(b)-4)]
 
 def box(meta):
     j=json.dumps(meta,ensure_ascii=False,separators=(',',':')).encode('utf8')
@@ -143,20 +233,26 @@ def num(text,default):
     except ValueError: return default
 
 def retag(f,m,game,title=''):
-    if not (os.path.abspath(f).lower()+os.sep).startswith(os.path.join(CLIPS,'').lower()):
-        # a clip from somewhere else: tag a copy inside the clips folder, leave the original alone
+    off,old,o=m; o=dict(o); o['applicationId'],o['applicationName']=game
+    if title: o['name']=title_of(title)
+    rel=os.path.relpath(os.path.abspath(f),CLIPS) if (os.path.abspath(f).lower()+os.sep).startswith(os.path.join(CLIPS,'').lower()) else None
+    if not rel:
+        # a clip from somewhere else: put a tagged copy in the clips folder, leave the original alone
         n,x=os.path.splitext(os.path.basename(f)); d=os.path.join(CLIPS,n+x)
         if os.path.exists(d): d=os.path.join(CLIPS,f'{n}_{uuid.uuid4().hex[:8]}{x}')
-        shutil.copy2(f,d); f=d; print('Copied to your Discord clips folder:',os.path.basename(d))
-    off,old,o=m; os.makedirs(BACK,exist_ok=True)
-    b=os.path.join(BACK,f'{os.path.basename(f)}@{off}.tail')
-    if not os.path.exists(b):
-        with open(b,'xb') as h: h.write(old)
-    o['applicationId'],o['applicationName']=game
-    if title: o['name']=title_of(title)
-    st=os.stat(f)
-    with open(f,'r+b') as h: h.seek(off); h.write(box(o)); h.truncate()
-    os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns)); print('Tag changed:',game[1])
+        put_clip(f,d,(off,box(o))); print('Copied to your Discord clips folder:',os.path.basename(d)); return
+    b=os.path.join(BACK,f'{rel}@{off}'); os.makedirs(os.path.dirname(b),exist_ok=True); good=False
+    if os.path.exists(b+'.tail'):
+        with open(b+'.tail','rb') as h: good=parse(h.read()) is not None
+    if not good: write_file(b+'.tail',old)
+    wrote={}  # every value this tool ever wrote here, so undo also works when the write below fails
+    if good:
+        try:
+            with open(b+'.set',encoding='utf8') as h: wrote=json.load(h)
+        except (OSError,ValueError): pass
+    wrote={k:(wrote.get(k) if isinstance(wrote,dict) and isinstance(wrote.get(k),list) else [])+[o[k]] for k in FIELDS if k in o}
+    write_file(b+'.set',json.dumps(wrote).encode('utf8'))
+    write_tag(f,off,box(o)); print('Tag changed:',game[1])
 
 def is_anim(f):
     with open(f,'rb') as h: b=h.read(4096)
@@ -166,7 +262,7 @@ def gif_to_video(f,tmp):
     # one lossless pass, then a whole number of repeats, so the loop has no jump
     one=tmp+'.one.mkv'; out=tmp+'.loop.mkv'; ok=False
     try:
-        ff([*LOCAL,'-i',f,'-vf','format=rgba','-c:v','ffv1','-an',one])
+        ff([*LOCAL,'-t','120','-i',f,'-vf',"scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=rgba",'-c:v','ffv1','-an',one])
         d=probe(one)[0]
         if d<0.1: raise ValueError('this is a still image with a single frame')
         n=max(1,math.ceil(6/d))
@@ -198,7 +294,7 @@ def convert(f,game,title,start,dur,progress=None):
         a='0:a:0' if 'audio' in kinds else '1:a:0'
         cmd=['-ss',str(start),*LOCAL,'-i',f,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',str(dur),'-map','0:V:0','-map',a,'-map',a,'-map',a,
          '-vf',"scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60','-c:v','libx264','-preset','fast','-crf','19','-profile:v','high','-pix_fmt','yuv420p',
-         '-c:a','aac','-b:a','192k','-ar','48000','-ac','2','-map_metadata','-1','-movflags','+faststart']
+         '-c:a','aac','-b:a','192k','-ar','48000','-ac','2','-map_metadata','-1','-map_chapters','-1','-movflags','+faststart']
         for i,n in enumerate(('0:all','0:application','0:all_copy')): cmd+=[f'-metadata:s:a:{i}',f'handler_name={n}']
         print('Converting...'); ff(cmd+[tmp],dur,progress)
         real=probe(tmp)[0]
@@ -209,14 +305,19 @@ def convert(f,game,title,start,dur,progress=None):
          'decision':{'signal':{'type':'manual'},'timestamp':ms},'isCandidate':False,'isPosted':False,'originalStartMs':0,'originalEndMs':ms,'timeline':[],'tracks':[]}
         with open(tmp,'ab') as h: h.write(box(meta))
         if not find_meta(tmp): raise ValueError('the tag was not written')
-        shutil.move(tmp,out); print('Done:',os.path.basename(out))
+        put_clip(tmp,out); print('Done:',os.path.basename(out))
         return out
     finally:
         if os.path.exists(tmp): os.remove(tmp)
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('files',nargs='*'); ap.add_argument('--game'); ap.add_argument('--title'); ap.add_argument('--start',type=float); ap.add_argument('--dur',type=float); ap.add_argument('--ask',action='store_true'); ap.add_argument('--restore',action='store_true')
-    a=ap.parse_args(); setup()
+    ap=argparse.ArgumentParser(); ap.add_argument('files',nargs='*'); ap.add_argument('--game'); ap.add_argument('--title'); ap.add_argument('--start',type=float); ap.add_argument('--dur',type=float); ap.add_argument('--ask',action='store_true'); ap.add_argument('--restore',action='store_true'); ap.add_argument('--folder',help='save clips here from now on')
+    a=ap.parse_args()
+    if a.folder:
+        if not os.path.isdir(a.folder): sys.exit('No such folder: '+a.folder)
+        use_clips(a.folder,True); print('Clips folder:',CLIPS)
+        if not a.files and not a.restore: return
+    setup(); print('Clips folder:',CLIPS)
     if a.restore: return restore()
     if not a.ask: a.game=a.game or DEFAULT; a.title='-' if a.title is None else a.title  # default: no icon and no title
     if not a.files: a.files=[input('Drag a video here and press Enter: ').strip().strip('"')]

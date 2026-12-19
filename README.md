@@ -16,14 +16,14 @@ The exe is not code-signed, so Windows may say it protected your PC. Click More 
 
 ## Make a clip
 
-1. Check that your profile has the Clips widget and that Discord has a Settings > Clips page. The app finds your clips folder or asks for it once.
+1. Check that your profile has the Clips widget and that Discord has a Settings > Clips page. The Save to line in the app must show the same folder as that page. If it doesn't, press Change.
 2. Drop a video or GIF into the window and press Make clip.
 3. Quit Discord completely (tray icon > Quit Discord) and open it again.
 4. Go to your profile, open the Clips widget and press the add button. The new clip is in the list.
 
 By default the clip has no visible title and is tagged with a game called Exit, which has no icon on Discord. Discord does not offer clips without a game, so a small "Exit" caption may remain. Don't clear the title field in the widget, or the game name becomes large. You can pick another game or type a title before making the clip.
 
-A clip can be up to two minutes long. For a longer video, set where it should start. GIFs are looped. The widget plays clips without sound.
+A clip can be up to two minutes long. For a longer video, set where it should start. GIFs are looped. The widget plays clips without sound. Converting uses about half of your processor, so you can keep playing meanwhile.
 
 ## Common questions
 
@@ -41,7 +41,7 @@ Quit Discord from the tray icon, since closing the window leaves it running. The
 
 ### A clip recorded by Discord is missing from the widget
 
-This happens when you recorded the whole screen instead of a game window, so the file has no game tag. Drop the clip from your `Discord Clips` folder into the app to add one. The video itself stays the same.
+This happens when you recorded the whole screen instead of a game window, so the file has no game tag. Drop the clip from your `Discord Clips` folder into the app to add one. The video itself stays the same. If the title field is empty, the clip's title is hidden too.
 
 Undo tag changes puts the old tags back. They are kept next to your clips folder, in `Discord Clips - tag backup`. Quit Discord before using it.
 
@@ -57,11 +57,11 @@ winget install Python.Python.3.12
 winget install Gyan.FFmpeg
 ```
 
-Drag a video onto `Drop video here.bat`. `Choose game and title.bat` asks for the game and title, and `Restore original tags.bat` undoes tag changes. `python app.py` opens the window.
+Drag a video onto `Drop video here.bat`. `Choose game and title.bat` asks for the game and title, and `Restore original tags.bat` undoes tag changes. `python app.py` opens the window. Don't drop files with `&` in the name on the .bat files: Windows may run the rest of the name as a command. Rename such a file first or use the app.
 
 ## How it works
 
-Discord stores a small block of data at the end of every clip: date, participants, title and game ID. The widget only lists clips that have a game ID. This tool writes that block into the file, along with your Discord user ID, which it reads from clips you already have. It does not modify Discord, log in to your account or send anything over the network.
+Discord stores a small block of data at the end of every clip: date, participants, title and game ID. The widget only lists clips that have a game ID. This tool writes that block into the file, along with your Discord user ID, which it reads from clips you already have. If it can't tell which ID is yours, it leaves the ID out. The game list is built into the app and updated with each release. The app does not modify Discord, log in to your account or send anything over the network.
 
 ## Before you use it
 
