@@ -1,0 +1,37 @@
+name: Build and release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-build.txt
+      - name: Get ffmpeg
+        run: python -c "import imageio_ffmpeg,shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(),'ffmpeg.exe')"
+      - name: Test
+        run: python -X utf8 test_clip.py
+      - name: Build
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name DiscordWidgetClips --icon app.ico
+          --add-data "games.json;." --add-data "app.ico;." --add-data "THIRD-PARTY.txt;."
+          --add-binary "ffmpeg.exe;." --collect-data tkinterdnd2 app.py
+      - name: Test the exe
+        run: |
+          mkdir -p "$USERPROFILE/Videos/Discord Clips"
+          ./ffmpeg.exe -v error -f lavfi -i testsrc2=s=320x240:r=10:d=2 test.gif
+          ./dist/DiscordWidgetClips.exe --convert test.gif
+          ls "$USERPROFILE/Videos/Discord Clips" | grep Exit_
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/DiscordWidgetClips.exe --title "Discord Widget Clips $GITHUB_REF_NAME" --notes-file release-notes.md

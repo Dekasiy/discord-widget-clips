@@ -1,0 +1,33 @@
+# Run: python test_clip.py  (needs ffmpeg on PATH or next to clip_tool.py)
+import os,glob,hashlib,pathlib,tempfile,unittest
+import clip_tool as c, app
+
+class Clips(unittest.TestCase):
+    @classmethod
+    def setUpClass(k):
+        c.find_ffmpeg(); k.tmp=tempfile.TemporaryDirectory(); t=k.tmp.name; k.src=os.path.join(t,'my & video é'); os.makedirs(k.src)
+        c.use_clips(os.path.join(t,'Discord Clips')); os.makedirs(c.CLIPS); k.game=next(g for g in c.GAMES if g[1]==c.DEFAULT); p=lambda n: os.path.join(k.src,n)
+        c.ff(['-f','lavfi','-i','testsrc2=s=640x360:r=30:d=5','-f','lavfi','-i','sine=440:d=5','-c:v','libx264','-preset','ultrafast',p('sound.mp4')])
+        c.ff(['-f','lavfi','-i','testsrc2=s=358x640:r=30:d=3','-c:v','libx264','-preset','ultrafast',p('silent.mkv')])
+        c.ff(['-f','lavfi','-i','testsrc2=s=321x200:r=10:d=2',p('loop.gif')]); c.ff(['-f','lavfi','-i','testsrc2=s=64x64','-frames:v','1',p('still.png')]); pathlib.Path(p('text.mp4')).write_text('x')
+    @classmethod
+    def tearDownClass(k): k.tmp.cleanup()
+    def run_one(self,n,start=0,title='-'):
+        old=set(glob.glob(os.path.join(c.CLIPS,'*'))); seen=[]; ok,bad=app.work([os.path.join(self.src,n)],self.game,title,start,seen.append)
+        new=set(glob.glob(os.path.join(c.CLIPS,'*')))-old; return ok,bad,(c.find_meta(new.pop())[2] if new else None),seen
+    def test_video(self):
+        ok,bad,m,seen=self.run_one('sound.mp4'); self.assertEqual((ok,bad),(1,[])); self.assertEqual((m['applicationId'],m['name']),(self.game[0],'\u3164')); self.assertAlmostEqual(m['length'],5000,delta=100); self.assertTrue(any(s[0]=='progress' and s[2]>0 for s in seen))
+    def test_start_and_title(self):
+        m=self.run_one('sound.mp4',2,'Hi')[2]; self.assertEqual(m['name'],'Hi'); self.assertAlmostEqual(m['length'],3000,delta=100)
+    def test_silent(self): self.assertEqual(self.run_one('silent.mkv')[0],1)
+    def test_gif_loops(self): self.assertGreater(self.run_one('loop.gif')[2]['length'],5500)
+    def test_bad_files(self):
+        for n,s in (('still.png',0),('text.mp4',0),('sound.mp4',99)):
+            ok,bad,m,_=self.run_one(n,s); self.assertEqual((ok,len(bad),m),(0,1,None))
+    def test_retag_and_restore(self):
+        self.run_one('silent.mkv'); f=sorted(glob.glob(os.path.join(c.CLIPS,'*.mp4')))[0]; h=lambda: hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest(); a=h()
+        c.retag(f,c.find_meta(f),next(g for g in c.GAMES if g[1]=='Minecraft'),'x'); self.assertEqual(c.find_meta(f)[2]['applicationName'],'Minecraft'); self.assertEqual(c.restore(),1); self.assertEqual(h(),a)
+    def test_time(self):
+        self.assertEqual([app.seconds(x) for x in ('','75','1:15','0:00')],[0,75,75,0]); self.assertRaises(ValueError,app.seconds,'abc')
+
+if __name__=='__main__': unittest.main(verbosity=1)
