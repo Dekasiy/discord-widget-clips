@@ -1,0 +1,184 @@
+# Turns any video into a Discord clip tagged with a game. Given a Discord clip, it only changes the tag.
+import math,sys,os,json,struct,subprocess,uuid,time,base64,tempfile,argparse,shutil,glob,collections
+HERE=os.path.dirname(os.path.abspath(__file__)); SET=os.path.join(HERE,'settings.json')
+CLIPS=BACK=''
+UID=bytes.fromhex('a1c8529933464db888f083f57a75a5ef')
+CFG=json.load(open(os.path.join(HERE,'games.json'),encoding='utf8')); GAMES=CFG['games']; FAV=CFG['favorites']
+DEFAULT='Exit'  # this game has no icon or cover on Discord
+
+def videos_dir():
+    try:
+        import winreg
+        k=winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders')
+        return os.path.expandvars(winreg.QueryValueEx(k,'My Video')[0])
+    except OSError: return os.path.join(os.path.expanduser('~'),'Videos')
+
+def setup():
+    # clips folder: from settings.json, from the Videos folder, or ask once
+    global CLIPS,BACK
+    c=''
+    if os.path.exists(SET): c=json.load(open(SET,encoding='utf8')).get('clips','')
+    if not os.path.isdir(c): c=os.path.join(videos_dir(),'Discord Clips')
+    while not os.path.isdir(c):
+        print('Could not find your Discord clips folder. Discord shows it in Settings > Clips.')
+        c=input('Paste its path: ').strip().strip('"')
+        if os.path.isdir(c): json.dump({'clips':c},open(SET,'w',encoding='utf8'),ensure_ascii=False)
+    CLIPS=os.path.abspath(c); BACK=CLIPS+' - tag backup'
+
+def find_ffmpeg():
+    w=shutil.which('ffmpeg')
+    if w and shutil.which('ffprobe'): os.environ['PATH']=os.path.dirname(w)+os.pathsep+os.environ['PATH']; return
+    w=os.path.join(os.environ.get('LOCALAPPDATA',''),'Microsoft','WinGet','Packages')
+    for p in [os.path.join(HERE,'ffmpeg.exe')]+glob.glob(os.path.join(w,'Gyan.FFmpeg*','*','bin','ffmpeg.exe')):
+        if os.path.exists(p) and os.path.exists(os.path.join(os.path.dirname(p),'ffprobe.exe')):
+            os.environ['PATH']=os.path.dirname(p)+os.pathsep+os.environ['PATH']; return
+    raise ValueError('ffmpeg is missing. Install it with: winget install Gyan.FFmpeg')
+
+def my_id():
+    # your Discord user ID is in nearly every clip you recorded, so take the most common one
+    c=collections.Counter()
+    for f in sorted(glob.glob(os.path.join(CLIPS,'*.mp4')),key=os.path.getmtime)[-60:]:
+        try: m=find_meta(f)
+        except (OSError,ValueError): m=None
+        if m: c.update(set(m[2].get('users',[])))
+    return [c.most_common(1)[0][0]] if c else []
+
+def restore():
+    if not os.path.isdir(BACK): print('Nothing to restore.'); return
+    for t in glob.glob(os.path.join(glob.escape(BACK),'*.tail')):
+        n,off=os.path.basename(t)[:-5].rsplit('@',1); f=os.path.join(CLIPS,n)
+        if not os.path.exists(f): print('file not found:',n); continue
+        m=find_meta(f)
+        if not m or m[0]!=int(off): print('file has changed, skipping:',n); continue
+        st=os.stat(f)
+        with open(f,'r+b') as h: h.seek(m[0]); h.write(open(t,'rb').read()); h.truncate()
+        os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns)); print('restored:',n)
+
+def title_of(t): return '\u3164' if t=='-' else t  # a minus means an invisible character
+
+def find_meta(f):
+    n=os.path.getsize(f)
+    with open(f,'rb') as h:
+        p=0
+        while p+8<=n:
+            h.seek(p); z,t=struct.unpack('>I4s',h.read(8))
+            if z==1: z=struct.unpack('>Q',h.read(8))[0]
+            if z<8: return None
+            if t==b'uuid' and p+z==n:
+                h.seek(p); b=h.read()
+                return (p,b,json.loads(b[24:].decode('utf8'))) if b[8:24]==UID else None
+            p+=z
+    return None
+
+def box(meta):
+    j=json.dumps(meta,ensure_ascii=False,separators=(',',':')).encode('utf8')
+    return struct.pack('>I4s',24+len(j),b'uuid')+UID+j
+
+def pick(name=None):
+    if name:
+        for g in GAMES:
+            if g[1].lower()==name.lower(): return g
+        sys.exit('No such game: '+name)
+    while True:
+        print('\nWhich game is it?')
+        for i,g in enumerate(FAV,1): print(f'  {i}. {g}'+(' (no icon, barely visible)' if g=='Exit' else ''))
+        a=input('Number or name: ').strip()
+        if a.isdigit() and 1<=int(a)<=len(FAV): return pick(FAV[int(a)-1])
+        hit=sorted((g for g in GAMES if a and a.lower() in g[1].lower()),key=lambda g:(g[1].lower()!=a.lower(),len(g[1])))[:15]
+        if not hit: print('Nothing found, try another spelling.'); continue
+        for i,g in enumerate(hit,1): print(f'  {i}. {g[1]}')
+        b=input('Number (Enter to search again): ').strip()
+        if b.isdigit() and 1<=int(b)<=len(hit): return hit[int(b)-1]
+
+def num(text,default):
+    a=input(f'{text} [{default:g}]: ').strip().replace(',','.')
+    try: return float(a) if a else default
+    except ValueError: return default
+
+def retag(f,m,game,title=''):
+    if os.path.dirname(os.path.abspath(f)).lower()!=CLIPS.lower(): print('Note: this clip is not in your Discord clips folder.')
+    off,old,o=m; os.makedirs(BACK,exist_ok=True)
+    b=os.path.join(BACK,f'{os.path.basename(f)}@{off}.tail')
+    if not os.path.exists(b):
+        with open(b,'xb') as h: h.write(old)
+    o['applicationId'],o['applicationName']=game
+    if title: o['name']=title_of(title)
+    st=os.stat(f)
+    with open(f,'r+b') as h: h.seek(off); h.write(box(o)); h.truncate()
+    os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns)); print('Tag changed:',game[1])
+
+def is_anim(f):
+    b=open(f,'rb').read(4096)
+    return b[:4]==b'GIF8' or (b[:4]==b'RIFF' and b[8:12]==b'WEBP') or (b[:4]==b'\x89PNG')
+
+def gif_to_video(f,tmp):
+    # one lossless pass, then a whole number of repeats, so the loop has no jump
+    one=tmp+'.one.mkv'
+    try:
+        subprocess.run(['ffmpeg','-v','error','-y','-i',f,'-vf','format=rgba','-c:v','ffv1','-an',one],check=True)
+        d=float(json.loads(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','json',one],capture_output=True,check=True).stdout)['format']['duration'])
+        if d<0.1: raise ValueError('this is a still image with a single frame')
+        n=max(1,math.ceil(6/d)); out=tmp+'.loop.mkv'
+        fc=("color=black:s=1280x720:r=60[k];[0:v]split[a][b];[a]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,gblur=sigma=30,eq=brightness=-0.12[bg];"
+            "[b]scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos[fg];[k][bg]overlay=shortest=1[x];[x][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]")
+        subprocess.run(['ffmpeg','-v','error','-y','-stream_loop',str(n-1),'-i',one,'-filter_complex',fc,'-map','[v]','-t',str(min(d*n,120)),'-c:v','libx264','-preset','ultrafast','-qp','0',out],check=True)
+        return out,min(d*n,120)
+    finally:
+        if os.path.exists(one): os.remove(one)
+
+def convert(f,game,title,start,dur):
+    if is_anim(f):
+        tmp=os.path.join(tempfile.gettempdir(),str(uuid.uuid4())); v=None
+        try:
+            print('Animated image, looping it...'); v,d=gif_to_video(f,tmp); return convert(v,game,title,0,d)
+        finally:
+            if v and os.path.exists(v): os.remove(v)
+    p=json.loads(subprocess.run(['ffprobe','-v','error','-show_entries','stream=codec_type:format=duration','-of','json',f],capture_output=True,check=True).stdout)
+    kinds=[s.get('codec_type') for s in p['streams']]
+    if 'video' not in kinds: raise ValueError('the file has no video')
+    total=float(p['format']['duration'])
+    if start is None and total<=120: start,dur=0,dur or total
+    if start is None:
+        print(f'The video is longer than 2 minutes ({total:.0f} s), so pick a part of it.'); start=num('Start at second',0); dur=num('Length in seconds (up to 120)',min(30,total-start))
+    start=max(0,min(start,total-1)); dur=max(1,min(dur or 30,120,total-start))
+    cid=str(uuid.uuid4()); safe=''.join(c if c.isascii() and c.isalnum() else '_' for c in game[1])[:20]
+    out=os.path.join(CLIPS,f'{safe}_{cid}.mp4'); tmp=os.path.join(tempfile.gettempdir(),cid+'.mp4')
+    try:
+        a='0:a:0' if 'audio' in kinds else '1:a:0'
+        cmd=['ffmpeg','-v','error','-stats','-y','-ss',str(start),'-i',f,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',str(dur),'-map','0:v:0','-map',a,'-map',a,'-map',a,
+         '-vf',"scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60','-c:v','libx264','-preset','fast','-crf','19','-profile:v','high','-pix_fmt','yuv420p',
+         '-c:a','aac','-b:a','192k','-ar','48000','-ac','2','-map_metadata','-1','-movflags','+faststart']
+        for i,n in enumerate(('0:all','0:application','0:all_copy')): cmd+=[f'-metadata:s:a:{i}',f'handler_name={n}']
+        print('Converting...'); subprocess.run(cmd+[tmp],check=True)
+        real=float(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',tmp],capture_output=True,check=True,text=True).stdout)
+        jpg=subprocess.run(['ffmpeg','-v','error','-ss',str(real/3),'-i',tmp,'-frames:v','1','-vf','scale=512:-2','-f','image2pipe','-c:v','mjpeg','-q:v','5','-'],capture_output=True,check=True).stdout
+        ms=round(real*1000); now=int(time.time()*1000)
+        meta={'id':cid,'version':6,'applicationName':game[1],'applicationId':game[0],'name':title,'users':my_id(),'length':ms,'thumbnail':'data:image/jpeg;base64,'+base64.b64encode(jpg).decode(),
+         'createdAt':now,'clipMethod':'manual','type':'clip','syncTimestamp':now,'editMetadata':{'start':0,'end':ms/1000,'voiceAudio':True,'applicationAudio':True,'soundboardAudio':True,'crop':{'preset':'original'}},
+         'decision':{'signal':{'type':'manual'},'timestamp':ms},'isCandidate':False,'isPosted':False,'originalStartMs':0,'originalEndMs':ms,'timeline':[],'tracks':[]}
+        with open(tmp,'ab') as h: h.write(box(meta))
+        if not find_meta(tmp): raise ValueError('the tag was not written')
+        shutil.move(tmp,out); print('Done:',os.path.basename(out))
+        return out
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
+def main():
+    ap=argparse.ArgumentParser(); ap.add_argument('files',nargs='*'); ap.add_argument('--game'); ap.add_argument('--title'); ap.add_argument('--start',type=float); ap.add_argument('--dur',type=float); ap.add_argument('--ask',action='store_true'); ap.add_argument('--restore',action='store_true')
+    a=ap.parse_args(); setup()
+    if a.restore: return restore()
+    if not a.ask: a.game=a.game or DEFAULT; a.title='-' if a.title is None else a.title  # default: no icon and no title
+    if not a.files: a.files=[input('Drag a video here and press Enter: ').strip().strip('"')]
+    for f in a.files:
+        print('\n===',os.path.basename(f))
+        try:
+            m=find_meta(f); g=pick(a.game)
+            if m:
+                retag(f,m,g,a.title if a.title is not None else input('Title (Enter to keep, minus for none): ').strip()); continue
+            find_ffmpeg()
+            t=a.title if a.title is not None else input('Clip title (minus for none): ').strip()
+            convert(f,g,title_of(t) or os.path.splitext(os.path.basename(f))[0],a.start,a.dur)
+        except subprocess.CalledProcessError as e: print('Failed: ffmpeg could not process this file.')
+        except Exception as e: print('Failed:',e)
+    print('\nNow quit Discord completely (tray icon > Quit Discord) and open it again.')
+if __name__=='__main__': main()
