@@ -75,8 +75,8 @@ def restore():
     if not os.path.isdir(BACK): print('Nothing to restore.'); return 0
     done=0
     for t in glob.glob(os.path.join(glob.escape(BACK),'*.tail')):
-        n,off=os.path.basename(t)[:-5].rsplit('@',1); f=os.path.join(CLIPS,n)
-        if not os.path.exists(f): print('file not found:',n); continue
+        n,off=os.path.basename(t)[:-5].rsplit('@',1); f=next(iter(glob.glob(os.path.join(glob.escape(CLIPS),'**',glob.escape(n)),recursive=True)),None)
+        if not f: print('file not found:',n); continue
         m=find_meta(f)
         if not m or m[0]!=int(off): print('file has changed, skipping:',n); continue
         st=os.stat(f)
@@ -127,7 +127,11 @@ def num(text,default):
     except ValueError: return default
 
 def retag(f,m,game,title=''):
-    if os.path.dirname(os.path.abspath(f)).lower()!=CLIPS.lower(): print('Note: this clip is not in your Discord clips folder.')
+    if not (os.path.abspath(f).lower()+os.sep).startswith(CLIPS.lower()+os.sep):
+        # a clip from somewhere else: tag a copy inside the clips folder, leave the original alone
+        n,x=os.path.splitext(os.path.basename(f)); d=os.path.join(CLIPS,n+x)
+        if os.path.exists(d): d=os.path.join(CLIPS,f'{n}_{uuid.uuid4().hex[:8]}{x}')
+        shutil.copy2(f,d); f=d; print('Copied to your Discord clips folder:',os.path.basename(d))
     off,old,o=m; os.makedirs(BACK,exist_ok=True)
     b=os.path.join(BACK,f'{os.path.basename(f)}@{off}.tail')
     if not os.path.exists(b):

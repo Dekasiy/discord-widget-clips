@@ -1,5 +1,5 @@
 # Run: python test_clip.py  (needs ffmpeg on PATH or next to clip_tool.py)
-import os,glob,hashlib,pathlib,tempfile,unittest
+import os,shutil,glob,hashlib,pathlib,tempfile,unittest
 import clip_tool as c, app
 
 class Clips(unittest.TestCase):
@@ -25,8 +25,18 @@ class Clips(unittest.TestCase):
         for n,s in (('still.png',0),('text.mp4',0),('sound.mp4',99)):
             ok,bad,m,_=self.run_one(n,s); self.assertEqual((ok,len(bad),m),(0,1,None))
     def test_retag_and_restore(self):
+        shutil.rmtree(c.BACK,ignore_errors=True)
         self.run_one('silent.mkv'); f=sorted(glob.glob(os.path.join(c.CLIPS,'*.mp4')))[0]; h=lambda: hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest(); a=h()
         c.retag(f,c.find_meta(f),next(g for g in c.GAMES if g[1]=='Minecraft'),'x'); self.assertEqual(c.find_meta(f)[2]['applicationName'],'Minecraft'); self.assertEqual(c.restore(),1); self.assertEqual(h(),a)
+    def test_clip_from_other_folder(self):
+        m=self.run_one('silent.mkv')[2]; inside=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
+        out=os.path.join(self.src,'friend.mp4'); os.replace(inside,out); a=pathlib.Path(out).read_bytes()
+        for _ in range(2): self.assertIsNotNone(self.run_one('friend.mp4')[2])
+        self.assertEqual(pathlib.Path(out).read_bytes(),a)
+    def test_restore_in_subfolder(self):
+        d=os.path.join(c.CLIPS,'sub [1]'); os.makedirs(d); m=self.run_one('silent.mkv')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
+        g=os.path.join(d,os.path.basename(f)); os.replace(f,g); a=pathlib.Path(g).read_bytes(); n=len(glob.glob(os.path.join(c.CLIPS,'*.mp4')))
+        c.retag(g,c.find_meta(g),self.game,'x'); self.assertNotEqual(pathlib.Path(g).read_bytes(),a); self.assertEqual(len(glob.glob(os.path.join(c.CLIPS,'*.mp4'))),n); c.restore(); self.assertEqual(pathlib.Path(g).read_bytes(),a)
     def test_time(self):
         self.assertEqual([app.seconds(x) for x in ('','75','1:15','0:00')],[0,75,75,0]); self.assertRaises(ValueError,app.seconds,'abc')
 
