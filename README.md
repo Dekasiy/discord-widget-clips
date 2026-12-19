@@ -28,7 +28,7 @@ The exe is not code-signed, so Windows may say it protected your PC. Click More 
 
 ## Make a clip
 
-1. Check that your profile has the Clips widget and that Discord has a Settings > Clips page. The Save to line in the app must show the same folder as that page. If it doesn't, press Change.
+1. Check that your profile has the Clips widget and that Discord has a Settings > Clips page. The Save to line in the app must show the same folder as that page. If it doesn't, press Change. If you have never recorded a clip in Discord, [record one first](#i-have-never-recorded-a-clip-in-discord).
 2. Drop a video or GIF into the window and press Make clip.
 3. Quit Discord completely (tray icon > Quit Discord) and open it again.
 4. Go to your profile, open the Clips widget and press the add button. The new clip is in the list.
@@ -46,6 +46,10 @@ Not with this tool. Discord decides which accounts have the widget. Update Disco
 ### Do I need Nitro?
 
 The tool doesn't check for Nitro or unlock anything. If you can add clips to the widget, you can use it.
+
+### I have never recorded a clip in Discord
+
+Turn on clips in Discord under Settings > Clips and record one short clip in any game. Discord then has a clips folder, and the app can read your user ID from that clip. Without an earlier clip the app still makes the file, but leaves the ID empty. I haven't tested whether Discord shows such a clip.
 
 ### My video is not in the list
 
