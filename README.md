@@ -15,7 +15,7 @@ Works on Windows with the regular Discord app. You don't need Vencord, BetterDis
 Open your own Discord profile. The first tab shows your widgets, and the clips gallery is one of them. If it isn't there yet, press Add widget.
 
 <p align="center">
-  <img src="docs/profile.gif" width="720" alt="A Discord profile with the Clips widget on the right side, personal details blurred">
+  <img src="docs/widget-on-profile.gif" width="720" alt="A Discord profile with the Clips widget on the right side, personal details blurred">
 </p>
 
 To add a clip, press the + button in the corner of the widget.
