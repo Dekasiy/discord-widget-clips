@@ -10,7 +10,7 @@ The file is not code-signed, so Windows may say it protected your PC. Click More
 
 GitHub built this file from the source code in this repository. It includes FFmpeg (GPL v3), listed in `THIRD-PARTY.txt`.
 
-New in 1.0.3:
+New in 1.0.4:
 
 - The window shows where clips are saved, and you can change the folder. A missing folder is no longer replaced with the default one.
 - Converting uses about half of the processor and runs at low priority, so games stay smooth. It takes longer than before.
