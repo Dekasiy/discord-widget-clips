@@ -2,13 +2,23 @@
 
 Put your own video or animated GIF in the Clips widget on your Discord profile. Discord itself only offers clips it recorded in a game.
 
-> **You need the Clips widget on your account.** Some Discord users don't have it. Open your profile and press Add widget: if there is no clips gallery in the list, this tool can't turn it on.
+> **You need the Clips widget on your account.** Some Discord users don't have it. Open your profile and press Add widget: if there is no clips gallery in the list, this tool can't turn it on. [See where the widget is](#where-to-find-the-widget).
 
 <p align="center">
   <img src="docs/demo.gif" width="660" alt="A looping GIF playing in the Clips widget of a Discord profile">
 </p>
 
 Works on Windows with the regular Discord app. You don't need Vencord, BetterDiscord or any other client mod.
+
+## Where to find the widget
+
+Open your own Discord profile. The first tab shows your widgets, and the clips gallery is one of them. If it isn't there yet, press Add widget.
+
+<p align="center">
+  <img src="docs/profile.gif" width="720" alt="A Discord profile with the Clips widget outlined on the right side, personal details blurred">
+</p>
+
+To add a clip, press the + button in the corner of the widget.
 
 ## Download
 
