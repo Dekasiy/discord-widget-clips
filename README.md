@@ -1,6 +1,8 @@
 # Discord Widget Clips
 
-Put your own video or GIF in the Clips widget on your Discord profile. Discord itself only offers clips it recorded in a game.
+Put your own video or animated GIF in the Clips widget on your Discord profile. Discord itself only offers clips it recorded in a game.
+
+> **You need the Clips widget on your account.** Some Discord users don't have it. Open your profile and press Add widget: if there is no clips gallery in the list, this tool can't turn it on.
 
 ![A looping GIF playing in the Clips widget of a Discord profile](docs/demo.gif)
 
@@ -14,7 +16,7 @@ The exe is not code-signed, so Windows may say it protected your PC. Click More 
 
 ## Make a clip
 
-1. Check that Discord has a Settings > Clips page. The app finds your clips folder or asks for it once.
+1. Check that your profile has the Clips widget and that Discord has a Settings > Clips page. The app finds your clips folder or asks for it once.
 2. Drop a video or GIF into the window and press Make clip.
 3. Quit Discord completely (tray icon > Quit Discord) and open it again.
 4. Go to your profile, open the Clips widget and press the add button. The new clip is in the list.
@@ -23,7 +25,21 @@ By default the clip has no visible title and is tagged with a game called Exit, 
 
 A clip can be up to two minutes long. For a longer video, set where it should start. GIFs are looped. The widget plays clips without sound.
 
-## A Discord clip is missing from the widget
+## Common questions
+
+### I don't have the Clips widget. Can I get it?
+
+Not with this tool. Discord decides which accounts have the widget. Update Discord and check again later.
+
+### Do I need Nitro?
+
+The tool doesn't check for Nitro or unlock anything. If you can add clips to the widget, you can use it.
+
+### My video is not in the list
+
+Quit Discord from the tray icon, since closing the window leaves it running. The widget first suggests only three clips, so open the full list with the add button.
+
+### A clip recorded by Discord is missing from the widget
 
 This happens when you recorded the whole screen instead of a game window, so the file has no game tag. Drop the clip from your `Discord Clips` folder into the app to add one. The video itself stays the same.
 

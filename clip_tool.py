@@ -3,6 +3,7 @@ import math,sys,os,re,json,struct,subprocess,uuid,time,base64,tempfile,argparse,
 HERE=os.path.dirname(os.path.abspath(__file__)); APP=os.path.join(os.environ.get('APPDATA',HERE),'DiscordWidgetClips') if getattr(sys,'frozen',False) else HERE
 SET=os.path.join(APP,'settings.json'); FFMPEG='ffmpeg'
 CLIPS=BACK=''
+PROC=None; STOP=False; LOCAL=['-protocol_whitelist','file']  # LOCAL: input files may not make ffmpeg open network addresses
 UID=bytes.fromhex('a1c8529933464db888f083f57a75a5ef')
 CFG=json.load(open(os.path.join(HERE,'games.json'),encoding='utf8')); GAMES=CFG['games']; FAV=CFG['favorites']
 DEFAULT='Exit'  # this game has no icon or cover on Discord
@@ -44,8 +45,12 @@ def find_ffmpeg():
 
 def ff(args,total=0,progress=None):
     # runs ffmpeg without a console window, returns stdout
+    global PROC
+    if STOP: raise RuntimeError('stopped')
     cmd=[FFMPEG,'-v','error','-nostdin','-y']+(['-progress','pipe:1'] if progress else [])+args
     p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    PROC=p
+    if STOP: p.kill()
     if progress:
         for l in p.stdout:
             m=re.match(rb'out_time_us=(\d+)',l)
@@ -56,11 +61,17 @@ def ff(args,total=0,progress=None):
     if p.wait(): raise subprocess.CalledProcessError(p.returncode,'ffmpeg')
     return out
 
+def stop():
+    # called when the window closes: end the running conversion
+    global STOP
+    STOP=True
+    if PROC and PROC.poll() is None: PROC.kill()
+
 def probe(f):
     # duration in seconds (0 if unknown) and stream kinds
-    t=subprocess.run([FFMPEG,'-hide_banner','-nostdin','-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stderr.decode('utf8','replace')
+    t=subprocess.run([FFMPEG,'-hide_banner','-nostdin',*LOCAL,'-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stderr.decode('utf8','replace')
     d=re.search(r'^  Duration: (\d+):(\d+):([\d.]+)',t,re.M)
-    return (int(d[1])*3600+int(d[2])*60+float(d[3]) if d else 0),[k.lower() for k in re.findall(r'^  Stream #0:\d+.*?: (Video|Audio): ',t,re.M)]
+    return (int(d[1])*3600+int(d[2])*60+float(d[3]) if d else 0),[k.lower() for k in re.findall(r'^  Stream #0:\d+.*?: (Video|Audio): (?!.*\(attached pic\))',t,re.M)]
 
 def my_id():
     # your Discord user ID is in nearly every clip you recorded, so take the most common one
@@ -80,9 +91,14 @@ def restore():
         m=find_meta(f)
         if not m or m[0]!=int(off): print('file has changed, skipping:',n); continue
         st=os.stat(f)
-        with open(t,'rb') as h: old=h.read()
-        with open(f,'r+b') as h: h.seek(m[0]); h.write(old); h.truncate()
+        with open(t,'rb') as h: raw=h.read()
+        old=json.loads(raw[24:].decode('utf8')); cur=m[2]
+        for k in ('applicationId','applicationName','name'):  # undo only what retag changed, keep later edits made in Discord
+            if k in old: cur[k]=old[k]
+            else: cur.pop(k,None)
+        with open(f,'r+b') as h: h.seek(m[0]); h.write(raw if cur==old else box(cur)); h.truncate()
         os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns)); done+=1; print('restored:',n)
+        if find_meta(f)[2]==cur: os.remove(t)
     return done
 
 def title_of(t): return '\u3164' if t=='-' else t  # a minus means an invisible character
@@ -127,7 +143,7 @@ def num(text,default):
     except ValueError: return default
 
 def retag(f,m,game,title=''):
-    if not (os.path.abspath(f).lower()+os.sep).startswith(CLIPS.lower()+os.sep):
+    if not (os.path.abspath(f).lower()+os.sep).startswith(os.path.join(CLIPS,'').lower()):
         # a clip from somewhere else: tag a copy inside the clips folder, leave the original alone
         n,x=os.path.splitext(os.path.basename(f)); d=os.path.join(CLIPS,n+x)
         if os.path.exists(d): d=os.path.join(CLIPS,f'{n}_{uuid.uuid4().hex[:8]}{x}')
@@ -148,18 +164,19 @@ def is_anim(f):
 
 def gif_to_video(f,tmp):
     # one lossless pass, then a whole number of repeats, so the loop has no jump
-    one=tmp+'.one.mkv'
+    one=tmp+'.one.mkv'; out=tmp+'.loop.mkv'; ok=False
     try:
-        ff(['-i',f,'-vf','format=rgba','-c:v','ffv1','-an',one])
+        ff([*LOCAL,'-i',f,'-vf','format=rgba','-c:v','ffv1','-an',one])
         d=probe(one)[0]
         if d<0.1: raise ValueError('this is a still image with a single frame')
-        n=max(1,math.ceil(6/d)); out=tmp+'.loop.mkv'
+        n=max(1,math.ceil(6/d))
         fc=("color=black:s=1280x720:r=60[k];[0:v]split[a][b];[a]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,gblur=sigma=30,eq=brightness=-0.12[bg];"
             "[b]scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos[fg];[k][bg]overlay=shortest=1[x];[x][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]")
         ff(['-stream_loop',str(n-1),'-i',one,'-filter_complex',fc,'-map','[v]','-t',str(min(d*n,120)),'-c:v','libx264','-preset','ultrafast','-qp','0',out])
-        return out,min(d*n,120)
+        ok=True; return out,min(d*n,120)
     finally:
-        if os.path.exists(one): os.remove(one)
+        for x in (one,)+(() if ok else (out,)):
+            if os.path.exists(x): os.remove(x)
 
 def convert(f,game,title,start,dur,progress=None):
     if is_anim(f):
@@ -179,7 +196,7 @@ def convert(f,game,title,start,dur,progress=None):
     out=os.path.join(CLIPS,f'{safe}_{cid}.mp4'); tmp=os.path.join(tempfile.gettempdir(),cid+'.mp4')
     try:
         a='0:a:0' if 'audio' in kinds else '1:a:0'
-        cmd=['-ss',str(start),'-i',f,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',str(dur),'-map','0:v:0','-map',a,'-map',a,'-map',a,
+        cmd=['-ss',str(start),*LOCAL,'-i',f,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',str(dur),'-map','0:V:0','-map',a,'-map',a,'-map',a,
          '-vf',"scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60','-c:v','libx264','-preset','fast','-crf','19','-profile:v','high','-pix_fmt','yuv420p',
          '-c:a','aac','-b:a','192k','-ar','48000','-ac','2','-map_metadata','-1','-movflags','+faststart']
         for i,n in enumerate(('0:all','0:application','0:all_copy')): cmd+=[f'-metadata:s:a:{i}',f'handler_name={n}']

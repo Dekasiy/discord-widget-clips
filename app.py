@@ -20,7 +20,7 @@ def seconds(t):
 
 class App:
     def __init__(self,root,files=()):
-        self.root=root; self.q=queue.Queue(); self.files=[]; self.busy=False; self.hot=False; self.bar=None
+        self.root=root; self.q=queue.Queue(); self.files=[]; self.busy=False; self.hot=False; self.worker=None; self.bar=None
         self.k=k=root.winfo_fpixels('1i')/96; px=self.px=lambda n: round(n*k)
         self.f=('Segoe UI',10); self.big=('Segoe UI Semibold',13)
         root.title('Discord Widget Clips'); root.configure(bg=BG,padx=px(20),pady=px(20)); root.resizable(False,False)
@@ -46,7 +46,7 @@ class App:
         if hasattr(root,'drop_target_register'):
             root.drop_target_register('DND_Files')
             root.dnd_bind('<<DropEnter>>',lambda e:self.hover(True)); root.dnd_bind('<<DropLeave>>',lambda e:self.hover(False)); root.dnd_bind('<<Drop>>',lambda e:self.take(root.tk.splitlist(e.data)))
-        root.after(80,self.poll)
+        root.protocol('WM_DELETE_WINDOW',self.close); root.after(80,self.poll)
         if files: self.take(files)
 
     def style(self):
@@ -120,7 +120,11 @@ class App:
         except ValueError: return self.say('Check the start time','Write it like 75 or 1:15.',BAD)
         if not self.folder(): return
         self.lock(True); self.say('Making the clip...','Starting',bar=0)
-        threading.Thread(target=work,args=(list(self.files),g,self.title.get().strip() or '-',start,self.q.put),daemon=True).start()
+        self.worker=threading.Thread(target=work,args=(list(self.files),g,self.title.get().strip() or '-',start,self.q.put),daemon=True); self.worker.start()
+    def close(self):
+        core.stop()
+        if self.worker: self.worker.join(5)  # let it delete its temporary files
+        self.root.destroy()
     def restore(self):
         if self.busy or not self.folder(): return
         try: n=core.restore()
@@ -138,6 +142,11 @@ class App:
         except queue.Empty: pass
         self.root.after(80,self.poll)
 
+def why(label,e):
+    if isinstance(e,subprocess.CalledProcessError): return f'{label}: this file could not be read as a video'
+    if isinstance(e,PermissionError): return f'{label}: the file is in use, quit Discord and try again'
+    return f'{label}: {e}'
+
 def work(files,game,title,start,put):
     ok,bad=0,[]
     for i,f in enumerate(files):
@@ -151,9 +160,9 @@ def work(files,game,title,start,put):
                     if total and start>=total: raise ValueError(f'the start time is past the end of the video ({total:.0f} s)')
                 core.convert(f,game,core.title_of(title),start,120,lambda p:put(('progress',label,p)))
             ok+=1
-        except subprocess.CalledProcessError: bad.append(f'{label}: this file could not be read as a video')
-        except PermissionError: bad.append(f'{label}: the file is in use, quit Discord and try again')
-        except Exception as e: bad.append(f'{label}: {e}')
+        except Exception as e:
+            if core.STOP: break
+            bad.append(why(label,e))
     put(('done',ok,bad)); return ok,bad
 
 def main():

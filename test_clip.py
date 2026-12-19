@@ -1,5 +1,5 @@
 # Run: python test_clip.py  (needs ffmpeg on PATH or next to clip_tool.py)
-import os,shutil,glob,hashlib,pathlib,tempfile,unittest
+import os,socket,threading,shutil,glob,hashlib,pathlib,tempfile,unittest
 import clip_tool as c, app
 
 class Clips(unittest.TestCase):
@@ -37,6 +37,25 @@ class Clips(unittest.TestCase):
         d=os.path.join(c.CLIPS,'sub [1]'); os.makedirs(d); m=self.run_one('silent.mkv')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
         g=os.path.join(d,os.path.basename(f)); os.replace(f,g); a=pathlib.Path(g).read_bytes(); n=len(glob.glob(os.path.join(c.CLIPS,'*.mp4')))
         c.retag(g,c.find_meta(g),self.game,'x'); self.assertNotEqual(pathlib.Path(g).read_bytes(),a); self.assertEqual(len(glob.glob(os.path.join(c.CLIPS,'*.mp4'))),n); c.restore(); self.assertEqual(pathlib.Path(g).read_bytes(),a)
+    def test_undo_keeps_later_edits(self):
+        m=self.run_one('silent.mkv')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
+        c.retag(f,c.find_meta(f),next(g for g in c.GAMES if g[1]=='Minecraft'),'x'); off,_,n=c.find_meta(f); n['edited']=1
+        with open(f,'r+b') as h: h.seek(off); h.write(c.box(n)); h.truncate()
+        c.restore(); self.assertEqual(c.find_meta(f)[2],{**m,'edited':1}); self.assertEqual(c.restore(),0)
+    def test_song_with_cover_is_not_video(self):
+        p=lambda n: os.path.join(self.src,n); c.ff(['-f','lavfi','-i','sine=d=3','-i',p('still.png'),'-map','0','-map','1','-disposition:v','attached_pic',p('song.mp3')])
+        ok,bad,m,_=self.run_one('song.mp3'); self.assertEqual((ok,m),(0,None)); self.assertIn('no video',bad[0])
+    def test_network_is_blocked(self):
+        s=socket.create_server(('127.0.0.1',0)); s.settimeout(1); f=os.path.join(self.src,'trap.m3u8')
+        pathlib.Path(f).write_text(f'#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nhttp://127.0.0.1:{s.getsockname()[1]}/a.ts\n#EXT-X-ENDLIST\n')
+        self.assertEqual(self.run_one('trap.m3u8')[0],0)
+        with s: self.assertRaises(TimeoutError,s.accept)
+    def test_stop(self):
+        tmp=set(glob.glob(os.path.join(tempfile.gettempdir(),'*.m[pk][4v]'))); t=threading.Timer(.4,c.stop); big=os.path.join(self.src,'big.mp4')
+        c.ff(['-f','lavfi','-i','testsrc2=s=1920x1080:r=60:d=40','-c:v','libx264','-preset','ultrafast',big]); t.start()
+        try: ok,bad,m,_=self.run_one('big.mp4')
+        finally: c.STOP=False
+        self.assertEqual((ok,bad,m),(0,[],None)); self.assertIsNotNone(c.PROC.poll()); self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(),'*.m[pk][4v]')))-tmp,set())
     def test_time(self):
         self.assertEqual([app.seconds(x) for x in ('','75','1:15','0:00')],[0,75,75,0]); self.assertRaises(ValueError,app.seconds,'abc')
 
