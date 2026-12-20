@@ -83,4 +83,6 @@ Discord stores a small block of data at the end of every clip: date, participant
 
 This is an unofficial project with no connection to Discord. Discord may block this method or remove a clip, and nobody can guarantee how it treats accounts that use it. Other people can see the clips in your widget, so use your own videos and check that they don't show private chats or someone else's face.
 
-The exe includes FFmpeg and other programs listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+## License
+
+The code in this repository is under the [MIT license](LICENSE). The exe also includes FFmpeg and other programs, each under its own license. They are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
