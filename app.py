@@ -9,6 +9,10 @@ ACCENT,ACCENT_HI,ON_ACCENT,BAD='#a5adff','#bcc2ff','#14142b','#ff9d94'
 NO_GAME='No icon (hidden)'
 TYPES=[('Videos and GIFs','*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.gif *.webp *.apng *.png'),('All files','*.*')]
 
+def clock(s):
+    # 3590 -> "59:50"
+    s=round(s); return f'{s//3600}:{s//60%60:02}:{s%60:02}' if s>=3600 else f'{s//60}:{s%60:02}'
+
 def seconds(t):
     # "75" or "1:15" -> 75.0
     t=t.strip().replace(',','.')
@@ -31,13 +35,15 @@ class App:
         z.grid(row=0,column=0,columnspan=2,sticky='ew')
         for e in ('<Button-1>','<Return>','<space>'): z.bind(e,self.choose)
         z.bind('<Enter>',lambda e:self.hover(True)); z.bind('<Leave>',lambda e:self.hover(False)); z.bind('<Configure>',lambda e:self.draw())
-        self.game=tk.StringVar(value=NO_GAME); self.title=tk.StringVar(); self.start=tk.StringVar(value='0:00')
+        self.game=tk.StringVar(value=NO_GAME); self.title=tk.StringVar(); self.start=tk.StringVar(value='0:00'); self.length=tk.StringVar()
         self.combo=ttk.Combobox(root,textvariable=self.game,values=self.matches(''),font=self.f,height=12)
         self.combo.bind('<KeyRelease>',lambda e:self.combo.configure(values=self.matches(self.game.get())))
         self.combo.bind('<FocusIn>',lambda e:self.combo.select_range(0,'end'))
         self.row(1,'Game',self.combo,'Type to search 25,000 games',20)
         self.row(3,'Title',ttk.Entry(root,textvariable=self.title,font=self.f),'Leave empty for no title',12)
-        self.row(5,'Start at',ttk.Entry(root,textvariable=self.start,font=self.f,width=8),'Clips can be up to 2 minutes long',12,'w')
+        t=tk.Frame(root,bg=BG); ttk.Entry(t,textvariable=self.start,font=self.f,width=8).pack(side='left')
+        tk.Label(t,text='Length',bg=BG,fg=TEXT,font=self.f).pack(side='left',padx=(px(20),px(10))); ttk.Entry(t,textvariable=self.length,font=self.f,width=8).pack(side='left')
+        self.row(5,'Start at',t,'Leave length empty for the whole video, up to 1 hour',12,'w')
         d=tk.Frame(root,bg=BG); self.path=tk.Label(d,bg=BG,fg=TEXT,font=self.f,anchor='w',width=30); self.path.pack(side='left',fill='x',expand=True)
         self.change=ttk.Button(d,text='Change',style='Quiet.TButton',command=self.change_folder); self.change.pack(side='right')
         self.row(7,'Save to',d,'Must match Discord Settings > Clips',12)
@@ -133,9 +139,11 @@ class App:
         if not g: self.combo.focus_set(); return self.say('Pick a game from the list',f'"{name[:40]}" is not a game Discord knows.',BAD)
         try: start=seconds(self.start.get())
         except ValueError: return self.say('Check the start time','Write it like 75 or 1:15.',BAD)
+        try: length=seconds(self.length.get())
+        except ValueError: return self.say('Check the length','Write it like 75 or 1:15, or leave it empty.',BAD)
         if not self.folder(): return
         self.lock(True); self.say('Making the clip...','Starting',bar=0)
-        self.worker=threading.Thread(target=work,args=(list(self.files),g,self.title.get().strip() or '-',start,self.q.put),daemon=True); self.worker.start()
+        self.worker=threading.Thread(target=work,args=(list(self.files),g,self.title.get().strip() or '-',start,self.q.put,length),daemon=True); self.worker.start()
     def close(self):
         core.stop()
         if self.worker: self.worker.join(5)  # let it delete its temporary files
@@ -153,7 +161,7 @@ class App:
                 else:
                     ok,bad=m[1],m[2]; self.files=[]; self.lock(False)
                     if bad and not ok: self.say('Could not make the clip',bad[0],BAD)
-                    else: self.say('Clip ready' if ok==1 else f'{ok} clips ready',(f'{len(bad)} failed: {bad[0]}\n' if bad else '')+'Quit Discord from the tray icon and open it again. Then add the clip to the Clips widget on your profile.')
+                    else: self.say('Clip ready' if ok==1 else f'{ok} clips ready',(f'{len(bad)} failed: {bad[0]}\n' if bad else m[3])+'Quit Discord from the tray icon and open it again. Then add the clip to the Clips widget on your profile.')
         except queue.Empty: pass
         self.root.after(80,self.poll)
 
@@ -163,8 +171,8 @@ def why(label,e):
     if isinstance(e,PermissionError): return f'{label}: the file is in use, quit Discord and try again'
     return f'{label}: {e}'
 
-def work(files,game,title,start,put):
-    ok,bad=0,[]
+def work(files,game,title,start,put,length=None):
+    ok,bad,note=0,[],''
     for f in files:
         if core.STOP: break
         n=os.path.basename(f); label=n if len(n)<46 else n[:30]+'...'+n[-12:]
@@ -175,12 +183,13 @@ def work(files,game,title,start,put):
                 if start and not core.is_anim(f):
                     total=core.probe(f)[0]
                     if total and start>=total: raise ValueError(f'the start time is past the end of the video ({total:.0f} s)')
-                core.convert(f,game,core.title_of(title),start,120,lambda p:put(('progress',label,p)))
+                out=core.convert(f,game,core.title_of(title),start,length,lambda p:put(('progress',label,p)))
+                if len(files)==1: note=f'Length {clock(core.find_meta(out)[2]["length"]/1000)}. '
             ok+=1
         except Exception as e:
             if core.STOP: break
             bad.append(why(label,e))
-    put(('done',ok,bad)); return ok,bad
+    put(('done',ok,bad,note)); return ok,bad
 
 def main():
     a=sys.argv[1:]

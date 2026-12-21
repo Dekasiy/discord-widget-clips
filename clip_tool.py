@@ -11,6 +11,7 @@ LOCAL=['-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,g
 UID=bytes.fromhex('a1c8529933464db888f083f57a75a5ef')
 CFG=json.load(open(os.path.join(HERE,'games.json'),encoding='utf8')); GAMES=CFG['games']; FAV=CFG['favorites']
 FIELDS=('applicationId','applicationName','name'); MAX_TAG=8<<20
+MAX_LEN=3600; MAX_SIZE=350_000_000  # the longest clip that Discord took in a test was 59:50 and 368 MB
 DEFAULT='Exit'  # this game has no icon or cover on Discord
 
 def videos_dir():
@@ -101,11 +102,23 @@ def stop():
     STOP=True
     if PROC and PROC.poll() is None: PROC.kill()
 
+def info(f): return subprocess.run([FFMPEG,'-hide_banner','-nostdin',*LOCAL,'-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=QUIET).stderr.decode('utf8','replace')
+
 def probe(f):
     # duration in seconds (0 if unknown) and stream kinds
-    t=subprocess.run([FFMPEG,'-hide_banner','-nostdin',*LOCAL,'-i',f],stdin=subprocess.DEVNULL,capture_output=True,creationflags=QUIET).stderr.decode('utf8','replace')
+    t=info(f)
     d=re.search(r'^  Duration: (\d+):(\d+):([\d.]+)',t,re.M)
     return (int(d[1])*3600+int(d[2])*60+float(d[3]) if d else 0),[k.lower() for k in re.findall(r'^  Stream #0:\d+.*?: (Video|Audio): (?!.*\(attached pic\))',t,re.M)]
+
+def can_copy(f):
+    # (video, audio): which streams already have the format of a Discord clip and need no new encoding
+    t=info(f); S=re.findall(r'^  Stream #0:\d+.*?: (Video|Audio): (?!.*\(attached pic\))(.*)',t,re.M)
+    v=next((x for k,x in S if k=='Video'),''); a=next((x for k,x in S if k=='Audio'),'')
+    size=re.search(r', (\d+)x(\d+)',v); fps=re.search(r'([\d.]+) fps',v)
+    video=bool(re.search(r'^Input #0, (mov|matroska)',t,re.M) and re.match(r'h264 \((Constrained Baseline|Baseline|Main|High)\)',v) and re.search(r', yuv420p[(,]',v) and 'rotation of' not in t
+        and not re.search(r'top first|bottom first|top coded|bottom coded',v) and ('SAR' not in v or 'SAR 1:1' in v)
+        and size and int(size[1])<=1920 and int(size[2])<=1080 and fps and float(fps[1])<=60)
+    return video,bool(re.match(r'aac \(LC\)',a) and re.search(r'4[48][10]00 Hz, (stereo|mono)',a))
 
 def my_id():
     # your Discord user ID is in nearly every clip you recorded, so take the most common one
@@ -284,19 +297,22 @@ def convert(f,game,title,start,dur,progress=None):
     total,kinds=probe(f)
     if 'video' not in kinds: raise ValueError('the file has no video')
     if not total: raise ValueError('could not read the length of this video')
-    if start is None and total<=120: start,dur=0,dur or total
-    if start is None:
-        print(f'The video is longer than 2 minutes ({total:.0f} s), so pick a part of it.'); start=num('Start at second',0); dur=num('Length in seconds (up to 120)',min(30,total-start))
-    start=max(0,min(start,total-1)); dur=max(1,min(dur or 30,120,total-start))
+    start=max(0,min(start or 0,total-1)); dur=max(1,min(dur or total,MAX_LEN,total-start)); long=dur>120
+    if long and min(shutil.disk_usage(d).free for d in (tempfile.gettempdir(),CLIPS))<1.2e9: raise OSError(28,'not enough free space')
+    rate=int(MAX_SIZE*8/dur)-128000  # bits per second of video that keep the clip under MAX_SIZE
+    video,audio=can_copy(f)
+    video=video and not start and os.path.getsize(f)*8/total<=rate+128000  # a copy can only start at the beginning
+    w,h=(1920,1080) if not long or rate>4e6 else (1280,720) if rate>1.5e6 else (854,480)
     cid=str(uuid.uuid4()); safe=''.join(c if c.isascii() and c.isalnum() else '_' for c in game[1])[:20]
     out=os.path.join(CLIPS,f'{safe}_{cid}.mp4'); tmp=os.path.join(tempfile.gettempdir(),cid+'.mp4')
     try:
         a='0:a:0' if 'audio' in kinds else '1:a:0'
         cmd=['-ss',str(start),*LOCAL,'-i',f,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',str(dur),'-map','0:V:0','-map',a,'-map',a,'-map',a,
-         '-vf',"scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60','-c:v','libx264','-preset','fast','-crf','19','-profile:v','high','-pix_fmt','yuv420p',
-         '-c:a','aac','-b:a','192k','-ar','48000','-ac','2','-map_metadata','-1','-map_chapters','-1','-movflags','+faststart']
+         *(['-c:v','copy'] if video else ['-vf',f"scale='min({w},iw)':'min({h},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60' if not long or rate>1.5e6 else '30','-c:v','libx264','-preset','fast','-crf','19','-profile:v','high','-pix_fmt','yuv420p',
+          *(['-maxrate',str(rate),'-bufsize',str(rate*2)] if long else [])]),
+         *(['-c:a','copy'] if audio and not start else ['-c:a','aac','-b:a','128k' if long else '192k','-ar','48000','-ac','2']),'-map_metadata','-1','-map_chapters','-1','-movflags','+faststart']
         for i,n in enumerate(('0:all','0:application','0:all_copy')): cmd+=[f'-metadata:s:a:{i}',f'handler_name={n}']
-        print('Converting...'); ff(cmd+[tmp],dur,progress)
+        print('Copying...' if video else 'Converting...'); ff(cmd+[tmp],dur,progress)
         real=probe(tmp)[0]
         jpg=ff(['-ss',str(real/3),'-i',tmp,'-frames:v','1','-vf','scale=512:-2','-f','image2pipe','-c:v','mjpeg','-q:v','5','-'])
         ms=round(real*1000); now=int(time.time()*1000)
@@ -329,7 +345,10 @@ def main():
                 retag(f,m,g,a.title if a.title is not None else input('Title (Enter to keep, minus for none): ').strip()); continue
             find_ffmpeg()
             t=a.title if a.title is not None else input('Clip title (minus for none): ').strip()
-            convert(f,g,title_of(t) or os.path.splitext(os.path.basename(f))[0],a.start,a.dur)
+            if a.ask and a.start is None and not is_anim(f):
+                start=num('Start at second',0); dur=num('Length in seconds (0 for the whole video, an hour at most)',a.dur or 0)
+            else: start,dur=a.start,a.dur
+            convert(f,g,title_of(t) or os.path.splitext(os.path.basename(f))[0],start,dur)
         except subprocess.CalledProcessError as e: print('Failed: ffmpeg could not process this file.')
         except Exception as e: print('Failed:',e)
     print('\nNow quit Discord completely (tray icon > Quit Discord) and open it again.')

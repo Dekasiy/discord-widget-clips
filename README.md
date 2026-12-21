@@ -1,6 +1,6 @@
 # Discord Widget Clips
 
-Put your own video or animated GIF in the Clips widget on your Discord profile. Discord itself only offers clips it recorded in a game.
+Put your own video or animated GIF in the Clips widget on your Discord profile. Discord itself only offers clips it recorded in a game. Videos can be up to an hour long.
 
 > **You need the Clips widget on your account.** Some Discord users don't have it. Open your profile and press Add widget: if there is no clips gallery in the list, this tool can't turn it on. [See where the widget is](#where-to-find-the-widget).
 
@@ -35,7 +35,9 @@ The exe is not code-signed, so Windows may say it protected your PC. Click More 
 
 By default the clip has no visible title and is tagged with a game called Exit, which has no icon on Discord. Discord does not offer clips without a game, so a small "Exit" caption may remain. Don't clear the title field in the widget, or the game name becomes large. You can pick another game or type a title before making the clip.
 
-A clip can be up to two minutes long. For a longer video, set where it should start. GIFs are looped. The widget plays clips without sound. Converting uses about half of your processor, so you can keep playing meanwhile.
+The app takes the whole video, up to one hour. To use only a part, set where it starts and how long it is. GIFs are looped and can be up to two minutes long. The widget plays clips without sound.
+
+A video that is already in the right format is copied without quality loss, which takes seconds. Other videos are converted. That can take several minutes for a long one and uses about half of your processor, so you can keep playing meanwhile.
 
 ## Common questions
 
@@ -46,6 +48,16 @@ Not with this tool. Discord decides which accounts have the widget. Update Disco
 ### Do I need Nitro?
 
 The tool doesn't check for Nitro or unlock anything. If you can add clips to the widget, you can use it.
+
+### How long can a clip be?
+
+Discord doesn't publish a limit for the widget. In a test on one account, a clip of 59 minutes 50 seconds (368 MB) uploaded and a friend could play it from the profile. Your account may have a different limit, and Discord can change it. We haven't compared accounts with and without Nitro.
+
+The app keeps clips over two minutes under about 350 MB, so a long HD video gets a smaller picture: about 480p for a full hour. Choose a shorter part if you want it sharper.
+
+### Discord shows an error after I add a long clip
+
+Reopen your profile before you try again. In our test Discord showed an error, but the clip had uploaded and was in the widget. If it isn't there, try a shorter part.
 
 ### I have never recorded a clip in Discord
 

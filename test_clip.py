@@ -162,6 +162,34 @@ class Clips(unittest.TestCase):
         self.assertEqual(c.restore(),(0,0)); self.assertEqual(pathlib.Path(f).read_bytes(),other); os.remove(f)
     def test_outside_clip_with_long_tag(self):
         f=self.clip(); off,_,m=c.find_meta(f); m['name']='long '*999; c.write_tag(f,off,c.box(m)); os.replace(f,os.path.join(self.src,'long.mp4')); self.assertEqual(self.run_one('long.mp4')[2]['name'],'\u3164')
+    def test_whole_long_video(self):
+        p=os.path.join(self.src,'hour.mp4'); c.ff(['-f','lavfi','-i','testsrc2=s=320x180:r=5:d=1500','-f','lavfi','-i','sine=440:d=1500','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-b:a','64k',p])
+        self.assertEqual(c.can_copy(p),(True,True)); a=pathlib.Path(p).read_bytes(); m=self.run_one('hour.mp4')[2]; self.assertAlmostEqual(m['length'],1500000,delta=500); self.assertEqual(pathlib.Path(p).read_bytes(),a)
+        f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id']); h=lambda x: c.ff(['-i',x,'-map','0:v:0','-c','copy','-bsf:v','h264_mp4toannexb','-f','md5','-'])
+        self.assertEqual(h(f),h(p)); self.assertEqual(c.probe(f)[1],['video']+['audio']*3)  # same picture data, no new encoding
+        keep=c.MAX_LEN,c.MAX_SIZE
+        try:
+            c.MAX_LEN=600; self.assertAlmostEqual(self.run_one('hour.mp4')[2]['length'],600000,delta=500)
+            c.MAX_LEN=300; c.MAX_SIZE=9_000_000; m=self.run_one('hour.mp4')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
+            c.ff(['-i',f,'-map','0:v:0','-map','0:a:0','-c','copy',p+'.up.mp4']); self.assertLess(os.path.getsize(p+'.up.mp4'),c.MAX_SIZE*1.05)
+        finally: c.MAX_LEN,c.MAX_SIZE=keep
+    def test_length(self):
+        for start,length,want in ((0,2,2000),(1,2,2000),(3,99,2000),(0,0,5000)):
+            old=set(glob.glob(os.path.join(c.CLIPS,'*'))); app.work([os.path.join(self.src,'sound.mp4')],self.game,'-',start,lambda m:None,length); f=(set(glob.glob(os.path.join(c.CLIPS,'*')))-old).pop()
+            self.assertAlmostEqual(c.find_meta(f)[2]['length'],want,delta=120)
+    def test_what_is_copied(self):
+        H=['-c:v','libx264','-preset','ultrafast']; p=os.path.join(self.src,'fmt.mp4')
+        for size,o,want in (('320x240',['-pix_fmt','yuv420p'],True),('320x240',['-pix_fmt','yuv444p'],False),('2560x1440',['-pix_fmt','yuv420p'],False),('320x240',['-pix_fmt','yuv420p','-vf','setsar=4/3'],False)):
+            c.ff(['-f','lavfi','-i',f'testsrc2=s={size}:r=30:d=1',*H,*o,p]); self.assertEqual(c.can_copy(p)[0],want,(size,o))
+        c.ff(['-f','lavfi','-i','testsrc2=s=320x240:r=120:d=1',*H,'-pix_fmt','yuv420p',p]); self.assertFalse(c.can_copy(p)[0])
+        c.ff(['-f','lavfi','-i','testsrc2=s=320x240:d=1',*H,'-pix_fmt','yuv420p',p]); c.ff(['-display_rotation','90','-i',p,'-c','copy',p+'.r.mp4']); self.assertFalse(c.can_copy(p+'.r.mp4')[0])
+    def test_no_space_for_long_video(self):
+        real=c.shutil.disk_usage
+        c.ff(['-f','lavfi','-i','testsrc2=s=64x64:r=1:d=200','-c:v','libx264',os.path.join(self.src,'l.mp4')])
+        try: c.shutil.disk_usage=lambda d: type('U',(),{'free':1e6}); ok,bad,_,_=self.run_one('l.mp4')
+        finally: c.shutil.disk_usage=real
+        self.assertEqual(ok,0); self.assertIn('disk is full',bad[0])
+    def test_clock(self): self.assertEqual([app.clock(x) for x in (5,3590,3600,5025)],['0:05','59:50','1:00:00','1:23:45'])
     def test_time(self):
         self.assertEqual([app.seconds(x) for x in ('','75','1:15','0:00')],[0,75,75,0]); self.assertRaises(ValueError,app.seconds,'abc')
 
