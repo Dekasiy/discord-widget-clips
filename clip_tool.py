@@ -11,7 +11,7 @@ LOCAL=['-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,g
 UID=bytes.fromhex('a1c8529933464db888f083f57a75a5ef')
 CFG=json.load(open(os.path.join(HERE,'games.json'),encoding='utf8')); GAMES=CFG['games']; FAV=CFG['favorites']
 FIELDS=('applicationId','applicationName','name'); MAX_TAG=8<<20
-MAX_LEN=3600; MAX_SIZE=350_000_000  # the longest clip that Discord took in a test was 59:50 and 368 MB
+MAX_LEN=3600; MAX_SIZE=350_000_000; MAX_COPY=370_000_000  # Discord took a clip of 59:50 and 368 MB in a test; new encodes aim lower because they can overshoot
 DEFAULT='Exit'  # this game has no icon or cover on Discord
 
 def videos_dir():
@@ -301,7 +301,7 @@ def convert(f,game,title,start,dur,progress=None):
     if long and min(shutil.disk_usage(d).free for d in (tempfile.gettempdir(),CLIPS))<1.2e9: raise OSError(28,'not enough free space')
     rate=int(MAX_SIZE*8/dur)-128000  # bits per second of video that keep the clip under MAX_SIZE
     video,audio=can_copy(f)
-    video=video and not start and os.path.getsize(f)*8/total<=rate+128000  # a copy can only start at the beginning
+    video=video and not start and os.path.getsize(f)*dur/total<=MAX_COPY  # a copy can only start at the beginning
     w,h=(1920,1080) if not long or rate>4e6 else (1280,720) if rate>1.5e6 else (854,480)
     cid=str(uuid.uuid4()); safe=''.join(c if c.isascii() and c.isalnum() else '_' for c in game[1])[:20]
     out=os.path.join(CLIPS,f'{safe}_{cid}.mp4'); tmp=os.path.join(tempfile.gettempdir(),cid+'.mp4')

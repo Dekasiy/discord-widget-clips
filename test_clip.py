@@ -167,12 +167,12 @@ class Clips(unittest.TestCase):
         self.assertEqual(c.can_copy(p),(True,True)); a=pathlib.Path(p).read_bytes(); m=self.run_one('hour.mp4')[2]; self.assertAlmostEqual(m['length'],1500000,delta=500); self.assertEqual(pathlib.Path(p).read_bytes(),a)
         f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id']); h=lambda x: c.ff(['-i',x,'-map','0:v:0','-c','copy','-bsf:v','h264_mp4toannexb','-f','md5','-'])
         self.assertEqual(h(f),h(p)); self.assertEqual(c.probe(f)[1],['video']+['audio']*3)  # same picture data, no new encoding
-        keep=c.MAX_LEN,c.MAX_SIZE
+        keep=c.MAX_LEN,c.MAX_SIZE,c.MAX_COPY
         try:
             c.MAX_LEN=600; self.assertAlmostEqual(self.run_one('hour.mp4')[2]['length'],600000,delta=500)
-            c.MAX_LEN=300; c.MAX_SIZE=9_000_000; m=self.run_one('hour.mp4')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
+            c.MAX_LEN=300; c.MAX_SIZE=c.MAX_COPY=9_000_000; m=self.run_one('hour.mp4')[2]; f=next(f for f in glob.glob(os.path.join(c.CLIPS,'*.mp4')) if c.find_meta(f)[2]['id']==m['id'])
             c.ff(['-i',f,'-map','0:v:0','-map','0:a:0','-c','copy',p+'.up.mp4']); self.assertLess(os.path.getsize(p+'.up.mp4'),c.MAX_SIZE*1.05)
-        finally: c.MAX_LEN,c.MAX_SIZE=keep
+        finally: c.MAX_LEN,c.MAX_SIZE,c.MAX_COPY=keep
     def test_length(self):
         for start,length,want in ((0,2,2000),(1,2,2000),(3,99,2000),(0,0,5000)):
             old=set(glob.glob(os.path.join(c.CLIPS,'*'))); app.work([os.path.join(self.src,'sound.mp4')],self.game,'-',start,lambda m:None,length); f=(set(glob.glob(os.path.join(c.CLIPS,'*')))-old).pop()
