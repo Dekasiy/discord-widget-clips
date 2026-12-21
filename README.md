@@ -51,7 +51,7 @@ The tool doesn't check for Nitro or unlock anything. If you can add clips to the
 
 ### How long can a clip be?
 
-Discord doesn't publish a limit for the widget. In a test on one account, a clip of 59 minutes 50 seconds (368 MB) uploaded and a friend could play it from the profile. Your account may have a different limit, and Discord can change it. We haven't compared accounts with and without Nitro.
+Discord doesn't publish a limit for the widget. In a test on one account with paid Nitro (the full plan, not Basic), a clip of 59 minutes 50 seconds (368 MB) uploaded and a friend could play it from the profile. Your account may have a different limit, and Discord can change it. We haven't tested accounts with Nitro Basic or without Nitro.
 
 The app keeps clips over two minutes under about 370 MB, so a long HD video gets a smaller picture: about 480p for a full hour. Choose a shorter part if you want it sharper.
 
